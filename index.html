@@ -16,7 +16,7 @@
             --transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
         }
 
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 0; }
+        * { box-sizing: border-box; font-family: -apple-system, sans-serif; margin: 0; padding: 0; }
 
         body {
             background-color: #f5f5f7;
@@ -71,11 +71,9 @@
 
         .btn-alarm { background: #ff3b30; color: white; margin-bottom: 20px; animation: pulse 2s infinite; }
 
-        /* Custom File Upload */
         .file-upload { position: relative; overflow: hidden; }
         .file-upload input[type="file"] { position: absolute; top: 0; right: 0; min-width: 100%; min-height: 100%; font-size: 100px; text-align: right; opacity: 0; outline: none; background: white; cursor: inherit; display: block; }
 
-        /* Task Items */
         .task-list { display: flex; flex-direction: column; gap: 12px; }
         .task-item {
             background: rgba(255, 255, 255, 0.85); padding: 16px; border-radius: 12px; border-left: 6px solid var(--primary);
@@ -131,30 +129,33 @@
 
         <div class="glass-panel">
             <h2>Today's Schedule</h2>
-            <div id="listContainer" class="task-list">
-                </div>
+            <div id="listContainer" class="task-list"></div>
         </div>
     </div>
 
     <script>
         let tasks = [];
         let audioContext;
+        const isNotifySupported = ('Notification' in window);
 
-        // --- 1. Initialization & Memory ---
+        // --- 1. Safe Initialization ---
         window.onload = () => {
-            // Load Tasks
-            const savedTasks = localStorage.getItem('premiumPlannerTasks');
-            if (savedTasks) tasks = JSON.parse(savedTasks);
-            
-            // Load Background
-            const savedBg = localStorage.getItem('premiumPlannerBg');
-            if (savedBg) {
-                document.body.style.backgroundImage = `url('${savedBg}')`;
-                document.getElementById('clearBgBtn').style.display = 'block';
+            try {
+                // Safely load memory
+                const savedTasks = localStorage.getItem('premiumPlannerTasks');
+                if (savedTasks) tasks = JSON.parse(savedTasks);
+                
+                const savedBg = localStorage.getItem('premiumPlannerBg');
+                if (savedBg) {
+                    document.body.style.backgroundImage = `url('${savedBg}')`;
+                    document.getElementById('clearBgBtn').style.display = 'block';
+                }
+            } catch (e) {
+                console.warn("Memory blocked. Are you in a private window or sandbox?");
             }
 
-            // Check if we need permission for notifications
-            if (Notification.permission !== "granted" && Notification.permission !== "denied") {
+            // Check Notifications Safely
+            if (isNotifySupported && Notification.permission !== "granted" && Notification.permission !== "denied") {
                 document.getElementById('enableAlarmsBtn').style.display = 'flex';
             }
 
@@ -162,7 +163,7 @@
             startAlarmChecker();
         };
 
-        // --- 2. Background Photo Uploading (Native) ---
+        // --- 2. Safe Photo Uploading ---
         document.getElementById('bgUploader').addEventListener('change', function(e) {
             const file = e.target.files[0];
             if (!file) return;
@@ -171,7 +172,11 @@
             reader.onload = function(event) {
                 const imgData = event.target.result;
                 document.body.style.backgroundImage = `url('${imgData}')`;
-                localStorage.setItem('premiumPlannerBg', imgData); // Save to true memory!
+                try {
+                    localStorage.setItem('premiumPlannerBg', imgData);
+                } catch(e) {
+                    alert("Wallpaper applied! (Note: Memory is blocked on your current browser, so it won't save on reload)");
+                }
                 document.getElementById('clearBgBtn').style.display = 'block';
             };
             reader.readAsDataURL(file);
@@ -179,16 +184,19 @@
 
         document.getElementById('clearBgBtn').addEventListener('click', function() {
             document.body.style.backgroundImage = 'none';
-            localStorage.removeItem('premiumPlannerBg');
+            try { localStorage.removeItem('premiumPlannerBg'); } catch(e) {}
             this.style.display = 'none';
         });
 
-        // --- 3. Task Management ---
+        // --- 3. Core Task Management ---
         document.getElementById('addBtn').addEventListener('click', () => {
             const name = document.getElementById('taskName').value.trim();
             const time = document.getElementById('taskTime').value;
 
-            if (!name || !time) return alert("Please fill in both the task name and time.");
+            if (!name || !time) {
+                alert("Please fill in both the task name and time.");
+                return;
+            }
 
             tasks.push({ id: Date.now(), name, time, notified: false });
             saveAndRender();
@@ -204,31 +212,39 @@
 
         function saveAndRender() {
             tasks.sort((a, b) => a.time.localeCompare(b.time));
-            localStorage.setItem('premiumPlannerTasks', JSON.stringify(tasks));
+            try { localStorage.setItem('premiumPlannerTasks', JSON.stringify(tasks)); } catch(e) {}
             renderTasks();
         }
 
-        // --- 4. Push Notifications & Audio Alarms ---
+        // --- 4. Alarms & Sound ---
         document.getElementById('enableAlarmsBtn').addEventListener('click', function() {
-            Notification.requestPermission().then(perm => {
-                if (perm === "granted") this.style.display = 'none';
-            });
-            // Initialize Audio Context on user gesture to bypass browser autoplay blocks
-            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (isNotifySupported) {
+                Notification.requestPermission().then(perm => {
+                    if (perm === "granted") this.style.display = 'none';
+                });
+            }
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            } catch(e) {}
+            this.style.display = 'none';
         });
 
         function playAlarmSound() {
-            if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            const osc = audioContext.createOscillator();
-            const gain = audioContext.createGain();
-            osc.connect(gain);
-            gain.connect(audioContext.destination);
-            osc.type = 'square';
-            osc.frequency.setValueAtTime(880, audioContext.currentTime); // High pitched beep
-            gain.gain.setValueAtTime(0.1, audioContext.currentTime);
-            
-            osc.start();
-            osc.stop(audioContext.currentTime + 0.5); // Beep for half a second
+            try {
+                if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+                osc.connect(gain);
+                gain.connect(audioContext.destination);
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, audioContext.currentTime);
+                gain.gain.setValueAtTime(0.1, audioContext.currentTime);
+                
+                osc.start();
+                osc.stop(audioContext.currentTime + 0.5);
+            } catch(e) {
+                console.log("Audio blocked by device");
+            }
         }
 
         function startAlarmChecker() {
@@ -240,38 +256,81 @@
 
                 tasks.forEach(t => {
                     if (t.time === timeString && !t.notified) {
-                        t.notified = true; // Prevent multiple rings in the same minute
+                        t.notified = true;
                         saveAndRender();
-                        
                         playAlarmSound();
                         
-                        if (Notification.permission === "granted") {
+                        if (isNotifySupported && Notification.permission === "granted") {
                             new Notification("Task Due Now!", { body: t.name, icon: "📅" });
                         } else {
                             alert(`ALARM: It is time for "${t.name}"!`);
                         }
                     }
                 });
-            }, 10000); // Checks every 10 seconds
+            }, 10000);
         }
 
-        // --- 5. Calendar Integrations ---
-        function addToGoogle(name, time) {
+        // --- 5. Calendars ---
+        window.addToGoogle = function(name, time) {
             const date = new Date().toISOString().split('T')[0].replace(/-/g, '');
             const cleanTime = time.replace(':', '');
             const start = `${date}T${cleanTime}00`;
-            const end = `${date}T${String(parseInt(cleanTime) + 100).padStart(4, '0')}00`; // +1 hour roughly
-            
+            const end = `${date}T${String(parseInt(cleanTime) + 100).padStart(4, '0')}00`;
             const url = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(name)}&dates=${start}/${end}`;
             window.open(url, '_blank');
-        }
+        };
 
-        function addToApple(name, time) {
+        window.addToApple = function(name, time) {
             const now = new Date();
             const [hours, mins] = time.split(':');
-            
-            // Format dates to UTC for ICS standard
             const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, mins).toISOString().replace(/-|:|\.\d+/g, '');
             const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(hours) + 1, mins).toISOString().replace(/-|:|\.\d+/g, '');
-
             const icsData = `BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nSUMMARY:${name}\nDTSTART:${start}\nDTEND:${end}\nEND:VEVENT\nEND:VCALENDAR`;
+            const blob = new Blob([icsData], { type: 'text/calendar' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${name.replace(/\s+/g, '_')}.ics`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        };
+
+        // --- 6. Renderer ---
+        function renderTasks() {
+            const container = document.getElementById('listContainer');
+            container.innerHTML = '';
+            
+            if (tasks.length === 0) {
+                container.innerHTML = '<div class="empty-state">Nothing scheduled for today.</div>';
+                return;
+            }
+
+            tasks.forEach(t => {
+                const item = document.createElement('div');
+                item.className = 'task-item';
+                
+                let displayTime = t.time;
+                try {
+                    const [h, m] = t.time.split(':');
+                    const ampm = h >= 12 ? 'PM' : 'AM';
+                    displayTime = `${h % 12 || 12}:${m} ${ampm}`;
+                } catch(e) {}
+
+                item.innerHTML = `
+                    <div class="task-header">
+                        <div class="task-title">${t.name}</div>
+                        <div class="task-time">${displayTime}</div>
+                    </div>
+                    <div class="task-actions">
+                        <button class="btn-cal-google" onclick="addToGoogle('${t.name}', '${t.time}')">Google Cal</button>
+                        <button class="btn-cal-apple" onclick="addToApple('${t.name}', '${t.time}')">Apple Cal</button>
+                        <button class="btn-delete" onclick="deleteTask(${t.id})">Delete Task</button>
+                    </div>
+                `;
+                container.appendChild(item);
+            });
+        }
+    </script>
+</body>
+</html>
